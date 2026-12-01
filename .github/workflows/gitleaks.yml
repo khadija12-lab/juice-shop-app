@@ -1,0 +1,24 @@
+name: DevSecOps - Gitleaks
+
+on:
+  pull_request:
+    branches: [group/develop]
+
+permissions:
+  contents: read
+
+jobs:
+  scan-secrets:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Recuperer le code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Detecter les secrets
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: false
