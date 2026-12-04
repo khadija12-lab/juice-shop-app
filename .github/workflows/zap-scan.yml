@@ -1,0 +1,105 @@
+name: OWASP ZAP DAST Scan
+
+on:
+  push:
+    branches:
+      - feature/security-testing-group
+      - group/develop
+  pull_request:
+    branches:
+      - group/develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zap-scan:
+    name: OWASP ZAP Baseline Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install Podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+          podman --version
+
+      - name: Build Juice Shop image
+        run: |
+          podman build \
+            --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --build-arg VCS_REF="$(git rev-parse --short HEAD)" \
+            -t juice-shop:ci .
+
+      - name: Create security network
+        run: podman network create security-lab
+
+      - name: Start Juice Shop
+        run: |
+          podman run -d \
+            --name juice-shop-security \
+            --network security-lab \
+            -p 127.0.0.1:3000:3000 \
+            localhost/juice-shop:ci
+
+      - name: Wait for application
+        run: |
+          for i in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:3000/ > /dev/null; then
+              echo "Juice Shop is ready"
+              exit 0
+            fi
+            sleep 5
+          done
+          podman logs juice-shop-security
+          exit 1
+
+      - name: Pull OWASP ZAP image
+        run: |
+          podman pull ghcr.io/zaproxy/zaproxy:stable
+
+      - name: Run ZAP Baseline Scan
+        run: |
+          mkdir -p security-reports/zap
+          result=0
+
+          podman run --rm \
+            --network security-lab \
+            --userns=keep-id:uid=1000,gid=1000 \
+            --user zap \
+            -v "$PWD/security-reports/zap:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py \
+            -t http://juice-shop-security:3000 \
+            -r rapport-zap.html \
+            -J rapport-zap.json || result=$?
+
+          echo "ZAP exit code: $result"
+
+          if [ "$result" -ne 0 ] && [ "$result" -ne 2 ]; then
+            exit "$result"
+          fi
+
+          test -s security-reports/zap/rapport-zap.html
+          test -s security-reports/zap/rapport-zap.json
+
+      - name: Upload ZAP reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: zap-security-report
+          path: |
+            security-reports/zap/rapport-zap.html
+            security-reports/zap/rapport-zap.json
+          retention-days: 30
+
+      - name: Cleanup
+        if: always()
+        run: |
+          podman rm -f juice-shop-security || true
+          podman network rm security-lab || true

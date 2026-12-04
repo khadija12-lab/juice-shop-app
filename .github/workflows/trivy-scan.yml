@@ -1,0 +1,72 @@
+name: Trivy Container Security Scan
+
+on:
+  push:
+    branches:
+      - feature/security-testing-group
+      - group/develop
+  pull_request:
+    branches:
+      - group/develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trivy-scan:
+    name: Build and Scan Juice Shop
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install Podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+          podman --version
+
+      - name: Install Trivy
+        run: |
+          wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" | sudo tee /etc/apt/sources.list.d/trivy.list
+          sudo apt-get update
+          sudo apt-get install -y trivy=0.77.0
+          trivy --version
+
+      - name: Build Juice Shop image
+        run: |
+          podman build \
+            --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --build-arg VCS_REF="$(git rev-parse --short HEAD)" \
+            -t juice-shop:ci .
+
+      - name: Export container image
+        run: |
+          podman save --format docker-archive \
+            -o "$RUNNER_TEMP/juice-shop.tar" \
+            localhost/juice-shop:ci
+
+      - name: Run Trivy vulnerability scan
+        run: |
+          mkdir -p security-reports
+          trivy image \
+            --input "$RUNNER_TEMP/juice-shop.tar" \
+            --scanners vuln \
+            --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+            --exit-code 0 \
+            --format table \
+            --output security-reports/rapport-trivy.txt
+
+      - name: Display scan summary
+        run: |
+          grep "Total:" security-reports/rapport-trivy.txt || true
+
+      - name: Upload Trivy report
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy-security-report
+          path: security-reports/rapport-trivy.txt
+          retention-days: 30
