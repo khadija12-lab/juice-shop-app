@@ -70,8 +70,8 @@ jobs:
 
           podman run --rm \
             --network security-lab \
-            --userns=keep-id \
-            --user "$(id -u):$(id -g)" \
+            --userns=keep-id:uid=1000,gid=1000 \
+            --user zap \
             -v "$PWD/security-reports/zap:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable \
             zap-baseline.py \
